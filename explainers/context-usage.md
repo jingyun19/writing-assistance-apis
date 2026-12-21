@@ -1,17 +1,17 @@
-# Explainer: Context Usage and Context Window for Writing Assistance APIs
+# Explainer: Context Usage and Context Window for the Summarizer API
 
 ## Problem Description
 
-The Writing Assistance APIs (`Summarizer`, `Writer`, and `Rewriter`) currently expose only `inputQuota` and `measureInputUsage()` to inspect input limits. Following W3C TAG feedback ([w3ctag/design-reviews#1093](https://github.com/w3ctag/design-reviews/issues/1093)), the sibling [Prompt API](https://github.com/webmachinelearning/prompt-api) (`LanguageModel`) adopted `contextUsage`, `contextWindow`, and `measureContextUsage()`.
+The `Summarizer` API currently exposes only `inputQuota` and `measureInputUsage()` to inspect input limits. Following W3C TAG feedback ([w3ctag/design-reviews#1093](https://github.com/w3ctag/design-reviews/issues/1093)), the sibling [Prompt API](https://github.com/webmachinelearning/prompt-api) (`LanguageModel`) adopted `contextUsage`, `contextWindow`, and `measureContextUsage()`.
 
-Leaving the Writing Assistance APIs with only `inputQuota` and `measureInputUsage()` creates two pain points for web developers:
+Leaving `Summarizer` with only `inputQuota` and `measureInputUsage()` creates two pain points for web developers:
 
-*   **Inconsistent Naming and Mental Model:** Developers using both `LanguageModel` and Writing Assistance APIs must track two different vocabularies (`contextWindow` / `contextUsage` / `measureContextUsage()` vs. `inputQuota` / `measureInputUsage()`).
-*   **No Visibility Into Creation-Time Context Overhead:** Implementations may prefill system instructions and creation-time `sharedContext` into the model's context window during `create()`. Today, developers have no way to inspect how much of the context window is already occupied at creation time, or to measure the incremental token cost of a per-call input separately from that fixed session baseline.
+*   **Inconsistent Naming and Mental Model:** Developers using both `LanguageModel` and `Summarizer` must track two different vocabularies (`contextWindow` / `contextUsage` / `measureContextUsage()` vs. `inputQuota` / `measureInputUsage()`).
+*   **No Visibility Into Creation-Time Context Overhead:** Implementations may prefill system instructions and creation-time `sharedContext` into the model's context window during `Summarizer.create()`. Today, developers have no way to inspect how much of the context window is already occupied at creation time, or to measure the incremental token cost of a per-call input separately from that fixed session baseline.
 
 ## Proposal: `contextWindow`, `contextUsage`, and `measureContextUsage()`
 
-Add `contextWindow`, `contextUsage`, and `measureContextUsage()` to `Summarizer`, `Writer`, and `Rewriter` to align with `LanguageModel`, while keeping `inputQuota` and `measureInputUsage()` unchanged for backwards compatibility.
+Add `contextWindow`, `contextUsage`, and `measureContextUsage()` to `Summarizer` to align with `LanguageModel`, while keeping `inputQuota` and `measureInputUsage()` unchanged for backwards compatibility.
 
 ### IDL Changes
 
@@ -32,45 +32,11 @@ interface Summarizer {
   readonly attribute double contextUsage;
   readonly attribute unrestricted double contextWindow;
 };
-
-interface Writer {
-  // ... existing members
-
-  Promise<double> measureInputUsage(
-    DOMString input,
-    optional WriterWriteOptions options = {}
-  );
-  readonly attribute unrestricted double inputQuota;
-
-  Promise<double> measureContextUsage(
-    DOMString input,
-    optional WriterWriteOptions options = {}
-  );
-  readonly attribute double contextUsage;
-  readonly attribute unrestricted double contextWindow;
-};
-
-interface Rewriter {
-  // ... existing members
-
-  Promise<double> measureInputUsage(
-    DOMString input,
-    optional RewriterRewriteOptions options = {}
-  );
-  readonly attribute unrestricted double inputQuota;
-
-  Promise<double> measureContextUsage(
-    DOMString input,
-    optional RewriterRewriteOptions options = {}
-  );
-  readonly attribute double contextUsage;
-  readonly attribute unrestricted double contextWindow;
-};
 ```
 
 *   **`contextWindow`:** The total input context window capacity available for operations on this instance (measured in implementation-defined units, typically model tokens). May be `+Infinity` if the implementation has no fixed limit. Has the same value as `inputQuota`.
-*   **`contextUsage`:** The portion of `contextWindow` consumed during `create()` by implementation-defined system instructions and `sharedContext`. This value is nonnegative, finite, `<= contextWindow`, and `0` when `contextWindow` is `+Infinity`. Because Writing Assistance operations are stateless across calls, `contextUsage` remains constant for the lifetime of the instance (unlike `LanguageModel`, where `contextUsage` grows across prompts and responses).
-*   **`measureContextUsage(input, options)`:** Asynchronously returns the *incremental* context usage required for executing a call with `input` and per-call `options.context`, excluding the creation-time `contextUsage`. The returned value is nonnegative and finite (`0` when `contextWindow` is `+Infinity`), and is defined so that checking `session.contextUsage + await session.measureContextUsage(input, options) <= session.contextWindow` aligns with the quota limit enforced during execution.
+*   **`contextUsage`:** The portion of `contextWindow` consumed during `create()` by implementation-defined system instructions and `sharedContext`. This value is nonnegative, finite, `<= contextWindow`, and `0` when `contextWindow` is `+Infinity`. Because `Summarizer` operations are stateless across calls, `contextUsage` remains constant for the lifetime of the instance (unlike `LanguageModel`, where `contextUsage` grows across prompts and responses).
+*   **`measureContextUsage(input, options)`:** Asynchronously returns the *incremental* context usage required for executing a call with `input` and per-call `options.context`, excluding the creation-time `contextUsage`. The returned value is nonnegative and finite (`0` when `contextWindow` is `+Infinity`), and is defined so that checking `summarizer.contextUsage + await summarizer.measureContextUsage(input, options) <= summarizer.contextWindow` aligns with the quota limit enforced during execution.
 
 ## Relationship to `inputQuota` and `measureInputUsage()`
 
@@ -79,12 +45,14 @@ To avoid breaking existing callers of shipped `Summarizer`, `inputQuota` and `me
 | Member | Semantics | Quota Check Pattern |
 | :--- | :--- | :--- |
 | `contextWindow` | Total context window capacity (same value as `inputQuota`). | — |
-| `contextUsage` | Creation-time overhead (system instructions + `sharedContext`); constant across calls. | `session.contextUsage <= session.contextWindow` |
-| `measureContextUsage(input, options)` | **Incremental** per-call usage (excludes `contextUsage`). Matches `LanguageModel.measureContextUsage()`. | `session.contextUsage + await session.measureContextUsage(input, options) <= session.contextWindow` |
+| `contextUsage` | Creation-time overhead (system instructions + `sharedContext`); constant across calls. | `summarizer.contextUsage <= summarizer.contextWindow` |
+| `measureContextUsage(input, options)` | **Incremental** per-call usage (excludes `contextUsage`). Matches `LanguageModel.measureContextUsage()`. | `summarizer.contextUsage + await summarizer.measureContextUsage(input, options) <= summarizer.contextWindow` |
 | `inputQuota` *(legacy)* | Total context window capacity (same value as `contextWindow`). | — |
-| `measureInputUsage(input, options)` *(legacy)* | **Total** usage for executing the call (includes `contextUsage`). | `await session.measureInputUsage(input, options) <= session.inputQuota` |
+| `measureInputUsage(input, options)` *(legacy)* | **Total** usage for executing the call (includes `contextUsage`). | `await summarizer.measureInputUsage(input, options) <= summarizer.inputQuota` |
 
 Because tokenization is not always strictly additive across prompt boundaries (e.g., byte-pair encoding merges between prefilled context and per-call input), implementations computing `measureContextUsage()` from total prompt usage clamp `totalUsage - contextUsage` at `0`.
+
+**`QuotaExceededError` semantics:** When an operation exceeds the limit, `QuotaExceededError` continues to report the **total** `requested` usage (including `contextUsage`) against `quota` equal to `contextWindow`, matching `measureInputUsage()`, rather than incremental `requested` usage against remaining capacity (`contextWindow - contextUsage`). Changing this would silently alter shipped `Summarizer` behavior, so it is left as a follow-up to revisit alongside any future deprecation of `measureInputUsage()`. (This also matches the current Prompt API specification, which defines `requested` as current context usage plus incremental usage against the full context window size.)
 
 ## Examples
 
@@ -116,13 +84,14 @@ submitButton.addEventListener("click", async () => {
 
 ### Avoiding Unnecessary Measurement Round-Trips
 
-As with `measureInputUsage()`, `measureContextUsage()` requires a round-trip to the underlying model. If a page plans to invoke `summarize()`, `write()`, or `rewrite()` unconditionally, catching `QuotaExceededError` directly avoids an extra measurement pass:
+As with `measureInputUsage()`, `measureContextUsage()` requires a round-trip to the underlying model. If a page plans to invoke `summarize()` unconditionally, catching `QuotaExceededError` directly avoids an extra measurement pass:
 
 ```js
 try {
   outputEl.textContent = await summarizer.summarize(articleText);
 } catch (e) {
   if (e.name === "QuotaExceededError") {
+    // e.requested is total usage (including contextUsage); e.quota is contextWindow.
     console.error(`Input too large: ${e.requested} / ${e.quota} tokens.`);
   }
 }
@@ -131,7 +100,7 @@ try {
 ## Alternatives Considered
 
 ### Expose only `contextWindow` and `contextUsage` (omit `measureContextUsage()`)
-Without `measureContextUsage()`, developers coming from the Prompt API would naturally write `session.contextUsage + await session.measureInputUsage(input) <= session.contextWindow`. Because `measureInputUsage()` already includes `contextUsage`, that pattern would double-count `contextUsage` and report misleadingly high usage.
+Without `measureContextUsage()`, developers coming from the Prompt API would naturally write `summarizer.contextUsage + await summarizer.measureInputUsage(input) <= summarizer.contextWindow`. Because `measureInputUsage()` already includes `contextUsage`, that pattern would double-count `contextUsage` and report misleadingly high usage.
 
 ### Change `measureInputUsage()` to return incremental usage
 `Summarizer` has already shipped with `measureInputUsage()` returning total usage compared directly against `inputQuota`. Changing its return semantics in place would silently break existing callers (especially those with a non-empty `sharedContext`) by under-reporting usage against `inputQuota`.
